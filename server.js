@@ -347,14 +347,23 @@ async function createFreshContent(type, level, key) {
 
 // 오늘/이 레벨/이 타입의 콘텐츠를 가져온다. 캐시에 있으면 재사용하고, 없으면 최근 출제 이력을 피해 AI로 새로 생성해 저장한다.
 // 같은 날 같은 레벨의 모든 학생이 동일한 콘텐츠를 공유하므로 AI 호출은 레벨당/타입당 하루 1회만 발생한다.
+// 반환: { content, fallback } — fallback이 true면 AI 생성에 실패해 레벨과 무관한 비상용 문장을 돌려준 것이다.
 async function getOrCreateDailyContent(type, level) {
   const key = `${type}:${level}:${todayKST()}`;
+  const fallbackJson = JSON.stringify(FALLBACK_CONTENT[type]);
   const existing = await pool.query('SELECT content FROM daily_content WHERE content_key = $1', [key]);
-  if (existing.rows[0]) return existing.rows[0].content;
+  if (existing.rows[0]) {
+    // 예전 버전이 AI 실패 때 비상용 문장을 그날 문장으로 저장해 둔 경우 → 지우고 AI로 다시 만든다
+    if (JSON.stringify(existing.rows[0].content) !== fallbackJson) {
+      return { content: existing.rows[0].content, fallback: false };
+    }
+    console.warn(`저장돼 있던 비상용 문장을 삭제하고 다시 생성합니다 (${key})`);
+    await pool.query('DELETE FROM daily_content WHERE content_key = $1', [key]);
+  }
 
-  // 최근 실패했다면 잠시 폴백 반환 (저장하지 않음)
+  // 최근 실패했다면 잠시 비상용 문장 반환 (저장하지 않음)
   const cd = failCooldown.get(key);
-  if (cd && Date.now() < cd) return FALLBACK_CONTENT[type];
+  if (cd && Date.now() < cd) return { content: FALLBACK_CONTENT[type], fallback: true };
 
   if (!inflight.has(key)) {
     inflight.set(key, createFreshContent(type, level, key).finally(() => inflight.delete(key)));
@@ -364,9 +373,9 @@ async function getOrCreateDailyContent(type, level) {
     content = await inflight.get(key);
   } catch (e) {
     console.error(`일일 콘텐츠 생성 실패 (${key}):`, e.message);
-    // 폴백은 DB에 저장하지 않는다 → 다음 시도(2분 후)에 AI로 다시 새 콘텐츠를 만든다
+    // 비상용 문장은 DB에 저장하지 않는다 → 2분 뒤 다음 요청 때 AI로 다시 새 콘텐츠를 만든다
     failCooldown.set(key, Date.now() + 2 * 60 * 1000);
-    return FALLBACK_CONTENT[type];
+    return { content: FALLBACK_CONTENT[type], fallback: true };
   }
 
   try {
@@ -378,7 +387,7 @@ async function getOrCreateDailyContent(type, level) {
     console.error('일일 콘텐츠 저장 오류:', e);
   }
   const final = await pool.query('SELECT content FROM daily_content WHERE content_key = $1', [key]);
-  return final.rows[0] ? final.rows[0].content : content;
+  return { content: final.rows[0] ? final.rows[0].content : content, fallback: false };
 }
 
 function hashPassword(password, salt) {
@@ -707,8 +716,8 @@ app.get('/api/content/:type/:level', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'level은 1~9 사이 숫자여야 해요.' });
   }
   try {
-    const content = await getOrCreateDailyContent(type, level);
-    res.json({ content });
+    const { content, fallback } = await getOrCreateDailyContent(type, level);
+    res.json({ content, fallback });
   } catch (e) {
     console.error('콘텐츠 조회 오류:', e);
     res.status(500).json({ error: '콘텐츠를 불러오지 못했습니다.', content: FALLBACK_CONTENT[type] });
