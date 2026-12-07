@@ -8,7 +8,7 @@ const { Pool } = require('pg');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!process.env.SESSION_SECRET) {
@@ -79,7 +79,23 @@ const LEVEL_META = {
   4: { name: 'Lv.4 중급', cefr: 'B1', goal: '자연스럽게 대화하기', length: '10~15단어', grammar: '현재완료, 비교급, 관계대명사, 동명사', example: "I've never been to Japan, but I'd like to visit someday." },
   5: { name: 'Lv.5 중고급', cefr: 'B1-B2', goal: '의견과 경험 설명하기', length: '15~20단어', grammar: '가정법, 수동태, 분사구문 일부', example: 'If I had more time, I would learn another language.' },
   6: { name: 'Lv.6 고급', cefr: 'B2-C1', goal: '원어민처럼 길게 말하기', length: '20단어 이상', grammar: '다양한 문장 연결어, 관용 표현, 자연스러운 어순', example: 'Although it was difficult at first, I eventually became comfortable speaking English.' },
-  7: { name: 'Lv.7 미국 MZ 슬랭', cefr: '슬랭·줄임말', goal: '미국 MZ세대(Gen Z)가 실생활/SNS/문자에서 쓰는 슬랭과 줄임말 익히기', length: '5~15단어 (슬랭 표현이 자연스럽게 들어간 문장)', grammar: '캐주얼한 구어체, 슬랭/줄임말을 실제 대화 맥락 속에서 사용', example: "Bro, that party was bussin, no cap." }
+  7: { name: 'Lv.7 미국 MZ 슬랭', cefr: '슬랭·줄임말', goal: '미국 MZ세대(Gen Z)가 실생활/SNS/문자에서 쓰는 슬랭과 줄임말 익히기', length: '5~15단어 (슬랭 표현이 자연스럽게 들어간 문장)', grammar: '캐주얼한 구어체, 슬랭/줄임말을 실제 대화 맥락 속에서 사용', example: "Bro, that party was bussin, no cap." },
+  8: {
+    name: '중등영어', cefr: '중학교 1~3학년', goal: '한국 중학교 1~3학년 영어(교육과정·내신)에 나오는 핵심 문장 표현과 문법 익히기',
+    length: '6~14단어',
+    grammar: '중학교 1~3학년 교육과정 범위만 사용: be동사·일반동사, 현재/과거/미래, 현재진행, 조동사(can, will, should, must, may, have to), to부정사, 동명사, 비교급·최상급, 접속사(because, when, if, that, so), 의문사 의문문, 수동태 기본, 현재완료 기본, 관계대명사(who, which, that) 기본. 고등학교 수준 문법(분사구문, 가정법 과거완료, 도치 등)은 사용 금지',
+    vocab: '중학교 교과서에 자주 나오는 필수 어휘 수준(학교생활, 친구·가족, 취미, 건강, 환경, 진로, 여행, 문화 등). 고등학교·수능 수준의 추상적이고 학술적인 단어는 피할 것',
+    example: 'If you study hard, you can get good grades. / I have lived here since I was ten.',
+    school: '한국 중학생이 내신 시험과 교과서에서 자주 만나는 유형의 문장으로 만들 것. 중1·중2·중3 난이도를 골고루 섞되 모두 중학교 교육과정 범위 안에서 쓸 것. 교과서 본문을 그대로 베끼지 말고 새로 창작할 것'
+  },
+  9: {
+    name: '고등영어', cefr: '고등학교 1~3학년', goal: '한국 고등학교 1~3학년 영어(내신·수능 어법·독해)에 나오는 핵심 문장 표현과 문법 익히기',
+    length: '12~22단어',
+    grammar: '고등학교 1~3학년 범위: 관계대명사·관계부사(계속적 용법 포함), 분사구문, 가정법(과거·과거완료·혼합), 수동태 심화, 현재완료진행, 도치, 강조구문(It is ~ that), 비교구문(the 비교급 ~ the 비교급), to부정사·동명사 심화, 형식주어/목적어 it, 사역·지각동사, 접속사(although, whereas, unless, as long as), 명사절·부사절',
+    vocab: '고등학교 교과서와 수능에 자주 나오는 어휘 수준(환경, 과학기술, 사회, 심리, 경제, 문화, 교육 등 추상적·학술적 주제). 일상 기초 단어는 피할 것',
+    example: 'Had I known the truth, I would have acted differently. / The more you practice, the more confident you become.',
+    school: '한국 고등학생이 내신·수능 영어(어법, 독해 지문)에서 자주 만나는 유형의 문장으로 만들 것. 고1·고2·고3 난이도를 골고루 섞되 고등학교 교육과정 범위 안에서 쓸 것. 수능·교과서 지문을 그대로 베끼지 말고 새로 창작할 것'
+  }
 };
 
 // 최소한의 비상용 대체 콘텐츠 (AI 호출 자체가 실패했을 때만 사용됨)
@@ -173,6 +189,7 @@ function avoidBlock(used, extra) {
 async function generateDailyContent(type, level, used = []) {
   const meta = LEVEL_META[level];
   const themes = pickThemes(type === 'vocab' ? 6 : 3);
+  const schoolRules = meta.school ? `\n\n[학교 영어 규칙] ${meta.school}` : '';
   const themeLine = `\n\n[오늘의 주제 힌트] 각 항목을 순서대로 다음 주제로 만들 것: ${themes.join(' / ')}`;
   if (!ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY 미설정');
 
@@ -208,7 +225,7 @@ ${slangRules}
 - 저작권 있는 특정 영화/드라마/노래 대사를 그대로 베끼지 말 것 (원본 문장을 새로 창작)
 - 반드시 순수 JSON 배열만 응답하고 다른 설명은 절대 포함하지 마라.
 형식: [{"en":"영어 문장","ko":"한글 뜻"},{"en":"...","ko":"..."},{"en":"...","ko":"..."}]`;
-    const raw = await callAnthropicRaw(sys + avoidBlock(used, themeLine), `${meta.name} 수준(${meta.length}, ${meta.grammar})에 정확히 맞는 새로운 문장 3개를 만들어줘.`);
+    const raw = await callAnthropicRaw(sys + schoolRules + avoidBlock(used, themeLine), `${meta.name} 수준(${meta.length}, ${meta.grammar})에 정확히 맞는 새로운 문장 3개를 만들어줘.`);
     const parsed = safeJsonParseServer(raw);
     if (!Array.isArray(parsed) || parsed.length < 3) throw new Error('AI 응답 형식이 올바르지 않습니다.');
     return parsed.slice(0, 3).map((p) => ({ en: String(p.en || '').trim(), ko: String(p.ko || '').trim() }));
@@ -239,7 +256,7 @@ ${slangPatternRules}
 - 저작권 있는 대사를 베끼지 말고 새로 창작할 것
 - 반드시 순수 JSON 배열 3개 항목만 응답하고 다른 설명은 절대 포함하지 마라.
 형식: [{"en":"STEP1 영어","ko":"STEP1 한글 뜻"},{"en":"STEP2 영어","ko":"STEP2 한글 뜻"},{"en":"STEP3 영어","ko":"STEP3 한글 뜻"}]`;
-    const raw = await callAnthropicRaw(sys + avoidBlock(used, '\n\n[오늘의 주제 힌트] ' + themes[0] + ' 관련 패턴. STEP1 시작 표현(예: "I\'m the one who")도 위 목록과 다른 것으로 고를 것.'), `${meta.name} 수준(${meta.length}, ${meta.grammar})에 정확히 맞는 새로운 패턴 세트를 만들어줘.`);
+    const raw = await callAnthropicRaw(sys + schoolRules + avoidBlock(used, '\n\n[오늘의 주제 힌트] ' + themes[0] + ' 관련 패턴. STEP1 시작 표현(예: "I\'m the one who")도 위 목록과 다른 것으로 고를 것.'), `${meta.name} 수준(${meta.length}, ${meta.grammar})에 정확히 맞는 새로운 패턴 세트를 만들어줘.`);
     const parsed = safeJsonParseServer(raw);
     if (!Array.isArray(parsed) || parsed.length < 3) throw new Error('AI 응답 형식이 올바르지 않습니다.');
     return parsed.slice(0, 3).map((p) => ({ en: String(p.en || '').trim(), ko: String(p.ko || '').trim() }));
@@ -265,7 +282,7 @@ ${slangVocabRules}
 - 저작권 있는 대사를 베끼지 말고 새로 창작할 것
 - 반드시 순수 JSON 배열 6개 항목만 응답하고 다른 설명은 절대 포함하지 마라.
 형식: [{"word":"영어 단어/표현","meaning":"한글 뜻","example_en":"예문 영어","example_ko":"예문 한글 뜻"}, ...]`;
-    const raw = await callAnthropicRaw(sys + avoidBlock(used, themeLine), `${meta.name} 수준(${meta.cefr})에서 학생들이 새롭게 배울 만한, 조금 더 도전적인 단어 6개를 만들어줘.`);
+    const raw = await callAnthropicRaw(sys + schoolRules + (meta.school ? `\n단어 범위: ${meta.vocab}` : '') + avoidBlock(used, themeLine), `${meta.name} 수준(${meta.cefr})에서 학생들이 새롭게 배울 만한, 조금 더 도전적인 단어 6개를 만들어줘.`);
     const parsed = safeJsonParseServer(raw);
     if (!Array.isArray(parsed) || parsed.length < 4) throw new Error('AI 응답 형식이 올바르지 않습니다.');
     return parsed.slice(0, 6).map((p) => ({
@@ -617,8 +634,8 @@ app.get('/api/me', requireAuth, async (req, res) => {
 
 app.post('/api/me/level', requireAuth, async (req, res) => {
   const { level } = req.body || {};
-  if (!Number.isInteger(level) || level < 1 || level > 7) {
-    return res.status(400).json({ error: '레벨은 1~7 사이 숫자여야 해요.' });
+  if (!Number.isInteger(level) || level < 1 || level > 9) {
+    return res.status(400).json({ error: '레벨은 1~9 사이 숫자여야 해요.' });
   }
   const data = req.userRow.data;
   data.level = level;
@@ -686,8 +703,8 @@ app.get('/api/content/:type/:level', requireAuth, async (req, res) => {
   if (!['shadowing', 'dictation', 'pattern', 'scramble', 'vocab'].includes(type)) {
     return res.status(400).json({ error: 'type은 shadowing, dictation, pattern, scramble, vocab 중 하나여야 해요.' });
   }
-  if (!Number.isInteger(level) || level < 1 || level > 7) {
-    return res.status(400).json({ error: 'level은 1~7 사이 숫자여야 해요.' });
+  if (!Number.isInteger(level) || level < 1 || level > 9) {
+    return res.status(400).json({ error: 'level은 1~9 사이 숫자여야 해요.' });
   }
   try {
     const content = await getOrCreateDailyContent(type, level);
