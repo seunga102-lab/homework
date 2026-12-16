@@ -1209,14 +1209,18 @@ async function openTeacherDashboard(){
   }
   document.getElementById('teacher-loading').style.display = 'none';
 }
+let suspendedFolderOpen = false; // 중지된 학생 폴더의 펼침 상태 (목록을 새로 불러와도 유지)
 function renderTeacherStudentList(students){
-  document.getElementById('teacher-student-count').textContent = students.length + '명';
+  const activeStudents = students.filter(s => s.active);
+  const suspendedStudents = students.filter(s => !s.active);
+  document.getElementById('teacher-student-count').textContent =
+    suspendedStudents.length > 0 ? `수강 중 ${activeStudents.length}명 · 중지 ${suspendedStudents.length}명` : students.length + '명';
   if(students.length === 0){
     document.getElementById('teacher-student-list').innerHTML = '<div class="card" style="text-align:center; color:var(--ink-soft); font-size:13.5px;">아직 가입한 학생이 없어요.</div>';
     return;
   }
   const missionIcons = { shadowing:'🗣️', dictation:'✍️', pattern:'💬', scramble:'🧩', vocab:'📚' };
-  const html = students.map(s=>{
+  const cardHtml = (s)=>{
     const doneCount = Object.values(s.completed).filter(Boolean).length;
     const statusDot = !s.active ? '⛔' : doneCount >= 3 ? '🟢' : doneCount >= 1 ? '🟡' : '🔴';
     const missionRow = Object.keys(missionIcons).map(type=>
@@ -1241,7 +1245,20 @@ function renderTeacherStudentList(students){
         ${s.active ? '수강 중지' : '수강 재개'}
       </button>
     </div>`;
-  }).join('');
+  };
+  let html = activeStudents.length > 0
+    ? activeStudents.map(cardHtml).join('')
+    : '<div class="card" style="text-align:center; color:var(--ink-soft); font-size:13.5px;">수강 중인 학생이 없어요.</div>';
+  if(suspendedStudents.length > 0){
+    html += `
+    <details id="suspended-folder" ${suspendedFolderOpen ? 'open' : ''} ontoggle="suspendedFolderOpen = this.open" style="margin-top:18px;">
+      <summary style="cursor:pointer; font-weight:700; font-size:14.5px; padding:12px 14px; background:#f1efe8; border-radius:12px; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+        <span>📁 중지된 학생</span>
+        <span style="font-size:12.5px; color:var(--ink-soft); font-weight:600;">${suspendedStudents.length}명 · 눌러서 펼치기/접기</span>
+      </summary>
+      <div style="margin-top:10px;">${suspendedStudents.map(cardHtml).join('')}</div>
+    </details>`;
+  }
   document.getElementById('teacher-student-list').innerHTML = html;
 }
 
