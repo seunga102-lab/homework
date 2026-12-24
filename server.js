@@ -157,23 +157,42 @@ async function callAnthropicRaw(systemPrompt, userPrompt) {
   if (!text) throw new Error('AI가 빈 응답을 반환했습니다.');
   return text.replace(/```json|```/g, '').trim();
 }
-function safeJsonParseServer(raw) {
-  try {
-    return JSON.parse(raw);
-  } catch (e) {
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    const arrStart = raw.indexOf('[');
-    const arrEnd = raw.lastIndexOf(']');
-    // 배열 형태([...])와 객체 형태({...}) 둘 다 대비
-    if (arrStart !== -1 && arrEnd !== -1 && (start === -1 || arrStart < start)) {
-      return JSON.parse(raw.slice(arrStart, arrEnd + 1));
+// 문자열("...") 안의 괄호는 무시하고, i 위치의 여는 괄호와 짝이 맞는 닫는 괄호 위치를 찾는다. 못 찾으면 -1.
+function matchBracket(str, i) {
+  let depth = 0, inStr = false;
+  for (let k = i; k < str.length; k++) {
+    const ch = str[k];
+    if (inStr) {
+      if (ch === '\\') k++;
+      else if (ch === '"') inStr = false;
+      continue;
     }
-    if (start !== -1 && end !== -1) {
-      return JSON.parse(raw.slice(start, end + 1));
-    }
-    throw e;
+    if (ch === '"') inStr = true;
+    else if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') { depth--; if (depth === 0) return k; }
   }
+  return -1;
+}
+// AI 응답에서 JSON을 꺼낸다. 앞뒤에 설명이 붙거나, 배열이 여러 개이거나, 객체만 나열돼 있어도 최대한 읽는다.
+function safeJsonParseServer(raw) {
+  try { return JSON.parse(raw); } catch (e) { /* 아래에서 복구 시도 */ }
+  const found = [];
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '[' || ch === '{') {
+      const end = matchBracket(raw, i);
+      if (end === -1) break;
+      try { found.push(JSON.parse(raw.slice(i, end + 1))); } catch (_) { /* 이 덩어리는 건너뜀 */ }
+      i = end + 1;
+    } else {
+      i++;
+    }
+  }
+  if (found.length === 0) throw new Error('AI 응답에서 JSON을 찾지 못했어요.');
+  const arrays = found.filter(Array.isArray);
+  if (arrays.length > 0) return arrays.sort((a, b) => b.length - a.length)[0]; // 가장 긴 배열
+  return found.length > 1 ? found : found[0];                                   // 객체만 나열된 경우는 배열로 묶음
 }
 
 const THEMES = ['음식·요리','여행·교통','직장·업무','학교·공부','건강·운동','쇼핑·가격','날씨·계절','가족·친구','취미·여가','영화·음악','기술·스마트폰','집·이사','감정·기분','약속·일정','병원·약국','카페·식당 주문','길 찾기','SNS·인터넷','돈·저축','반려동물','자연·환경','스포츠','뉴스·사회','꿈·목표','추억·과거 경험','불평·부탁·사과','칭찬·감사','전화·메시지','패션·외모','파티·모임'];
@@ -335,16 +354,27 @@ const failCooldown = new Map();  // AI 실패 시 잠깐 재시도 억제
 async function createFreshContent(type, level, key) {
   let used = [];
   try { used = await getUsedHistory(type, level); } catch (e) { console.error('이력 조회 오류:', e.message); }
-  let best = null, bestDups = Infinity;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const content = await generateDailyContent(type, level, used);
+  let best = null, bestDups = Infinity, lastErr = null, okRounds = 0;
+  for (let attempt = 1; attempt <= 3 && okRounds < 2; attempt++) {
+    let content;
+    try {
+      content = await generateDailyContent(type, level, used);
+    } catch (e) {
+      lastErr = e;
+      // 키/크레딧 문제는 다시 해도 소용없으니 바로 포기한다. 응답 형식 오류 등은 다시 시도한다.
+      if (/Anthropic API (401|403)|credit balance|authentication/i.test(e.message)) throw e;
+      console.warn(`생성 오류 (${key}) 시도 ${attempt}/3: ${e.message}`);
+      continue;
+    }
+    okRounds++;
     const dups = findDuplicates(type, content, used);
     if (dups.length < bestDups) { best = content; bestDups = dups.length; }
     if (dups.length === 0) break;
-    console.warn(`중복 감지 (${key}) 시도 ${attempt}/2, 중복 항목:`, dups.join(','));
+    console.warn(`중복 감지 (${key}) 시도 ${attempt}/3, 중복 항목:`, dups.join(','));
     used = used.concat(dups.map((k) => (type === 'vocab' ? content[k].word : content[k].en)));
   }
-  return best; // 2회 후에도 중복이 남으면 중복이 가장 적은 결과 사용
+  if (!best) throw lastErr || new Error('콘텐츠 생성에 실패했어요.');
+  return best; // 중복이 남아도 가장 중복이 적은 결과를 사용
 }
 
 // 오늘/이 레벨/이 타입의 콘텐츠를 가져온다. 캐시에 있으면 재사용하고, 없으면 최근 출제 이력을 피해 AI로 새로 생성해 저장한다.
