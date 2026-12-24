@@ -189,7 +189,7 @@ function safeJsonParseServer(raw) {
       i++;
     }
   }
-  if (found.length === 0) throw new Error('AI 응답에서 JSON을 찾지 못했어요.');
+  if (found.length === 0) throw new Error('AI 응답에서 JSON을 찾지 못했어요. 응답 앞부분: ' + String(raw).slice(0, 200).replace(/\s+/g, ' '));
   const arrays = found.filter(Array.isArray);
   if (arrays.length > 0) return arrays.sort((a, b) => b.length - a.length)[0]; // 가장 긴 배열
   return found.length > 1 ? found : found[0];                                   // 객체만 나열된 경우는 배열로 묶음
@@ -305,7 +305,7 @@ ${slangVocabRules}
 형식: [{"word":"영어 단어/표현","meaning":"한글 뜻","example_en":"예문 영어","example_ko":"예문 한글 뜻"}, ...]`;
     const raw = await callAnthropicRaw(sys + schoolRules + (meta.school ? `\n단어 범위: ${meta.vocab}` : '') + avoidBlock(used, themeLine), `${meta.name} 수준(${meta.cefr})에서 학생들이 새롭게 배울 만한, 조금 더 도전적인 단어 6개를 만들어줘.`);
     const parsed = safeJsonParseServer(raw);
-    if (!Array.isArray(parsed) || parsed.length < 4) throw new Error('AI 응답 형식이 올바르지 않습니다.');
+    if (!Array.isArray(parsed) || parsed.length < 4) throw new Error('AI 응답 형식이 올바르지 않습니다. 응답 앞부분: ' + String(raw).slice(0, 200).replace(/\s+/g, ' '));
     return parsed.slice(0, 6).map((p) => ({
       word: String(p.word || '').trim(),
       meaning: String(p.meaning || '').trim(),
@@ -411,6 +411,8 @@ async function getOrCreateDailyContent(type, level) {
   }
 
   try {
+    const preview = (Array.isArray(content) ? content : []).map((x) => (x && (x.word || x.en)) || '').slice(0, 6).join(' | ');
+    console.log(`일일 콘텐츠 생성 성공 (${key}): ${preview.slice(0, 160)}`);
     await pool.query(
       'INSERT INTO daily_content (content_key, content) VALUES ($1, $2) ON CONFLICT (content_key) DO NOTHING',
       [key, JSON.stringify(content)]
