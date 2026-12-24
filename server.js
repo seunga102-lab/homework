@@ -142,7 +142,7 @@ async function callAnthropicRaw(systemPrompt, userPrompt) {
     },
     body: JSON.stringify({
       model: CONTENT_MODEL,
-      max_tokens: 1000,
+      max_tokens: 4000,
       temperature: 1,
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }]
@@ -154,7 +154,10 @@ async function callAnthropicRaw(systemPrompt, userPrompt) {
   }
   const data = await response.json();
   const text = (data.content || []).map((b) => b.text || '').filter(Boolean).join('\n');
-  if (!text) throw new Error('AI가 빈 응답을 반환했습니다.');
+  if (!text) {
+    const kinds = (data.content || []).map((b) => b.type).join(',') || '없음';
+    throw new Error(`AI가 빈 응답을 반환했습니다. (stop_reason=${data.stop_reason}, 블록=${kinds}, 출력토큰=${data.usage && data.usage.output_tokens})`);
+  }
   return text.replace(/```json|```/g, '').trim();
 }
 // 문자열("...") 안의 괄호는 무시하고, i 위치의 여는 괄호와 짝이 맞는 닫는 괄호 위치를 찾는다. 못 찾으면 -1.
