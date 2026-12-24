@@ -1077,12 +1077,22 @@ const FALLBACK_LOCAL = {
   ]
 };
 
+function todayKSTClient(){
+  return new Date().toLocaleDateString('sv-SE', { timeZone:'Asia/Seoul' }); // YYYY-MM-DD (한국 날짜)
+}
+const appLoadedDate = todayKSTClient();
+// 앱을 닫지 않고 며칠 열어 둔 경우: 화면으로 돌아왔을 때 날짜가 바뀌었으면 새로고침해서 오늘 내용과 진도를 다시 불러온다
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible' && todayKSTClient() !== appLoadedDate){
+    location.reload();
+  }
+});
 async function ensureTodayContent(){
-  if(todayContent.level === state.level && todayContent.day === state.dayCount &&
+  if(todayContent.level === state.level && todayContent.day === state.dayCount && todayContent.date === todayKSTClient() &&
      todayContent.shadowing && todayContent.dictation && todayContent.pattern && todayContent.scramble && todayContent.vocab && !todayContent.fallback){
     return; // 이미 이 레벨/날짜에 대해 로드됨
   }
-  todayContent = { shadowing:null, dictation:null, pattern:null, scramble:null, vocab:null, level:state.level, day:state.dayCount };
+  todayContent = { shadowing:null, dictation:null, pattern:null, scramble:null, vocab:null, level:state.level, day:state.dayCount, date:todayKSTClient() };
   try{
     const [sRes, dRes, pRes, scRes, vRes] = await Promise.all([
       authFetch(`/api/content/shadowing/${state.level}`),
