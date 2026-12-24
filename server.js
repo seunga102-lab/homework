@@ -8,7 +8,9 @@ const { Pool } = require('pg');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';                          // 채점·첨삭용
+// 매일 문장 생성은 짧은 문장 몇 개를 만드는 일이라 더 저렴한 모델로도 충분하다 (크레딧 절약). 바꾸려면 ANTHROPIC_CONTENT_MODEL 환경변수를 설정.
+const CONTENT_MODEL = process.env.ANTHROPIC_CONTENT_MODEL || 'claude-haiku-5-5';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!process.env.SESSION_SECRET) {
@@ -139,8 +141,8 @@ async function callAnthropicRaw(systemPrompt, userPrompt) {
       'anthropic-version': '2023-06-01'
     },
     body: JSON.stringify({
-      model: MODEL,
-      max_tokens: 1500,
+      model: CONTENT_MODEL,
+      max_tokens: 1000,
       temperature: 1,
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }]
@@ -182,7 +184,7 @@ function pickThemes(n) {
 }
 function normText(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
 function avoidBlock(used, extra) {
-  const list = used.slice(0, 80).map((u) => '- ' + u).join('\n');
+  const list = used.slice(0, 30).map((u) => '- ' + u).join('\n');
   return (list ? `\n\n[절대 재사용 금지] 아래는 최근 이미 출제된 표현이다. 이것과 같거나 거의 같은 문장/단어/시작 표현은 만들지 말 것:\n${list}` : '') + (extra || '');
 }
 
@@ -334,15 +336,15 @@ async function createFreshContent(type, level, key) {
   let used = [];
   try { used = await getUsedHistory(type, level); } catch (e) { console.error('이력 조회 오류:', e.message); }
   let best = null, bestDups = Infinity;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     const content = await generateDailyContent(type, level, used);
     const dups = findDuplicates(type, content, used);
     if (dups.length < bestDups) { best = content; bestDups = dups.length; }
     if (dups.length === 0) break;
-    console.warn(`중복 감지 (${key}) 시도 ${attempt}/3, 중복 항목:`, dups.join(','));
+    console.warn(`중복 감지 (${key}) 시도 ${attempt}/2, 중복 항목:`, dups.join(','));
     used = used.concat(dups.map((k) => (type === 'vocab' ? content[k].word : content[k].en)));
   }
-  return best; // 3회 후에도 중복이 남으면 중복이 가장 적은 결과 사용
+  return best; // 2회 후에도 중복이 남으면 중복이 가장 적은 결과 사용
 }
 
 // 오늘/이 레벨/이 타입의 콘텐츠를 가져온다. 캐시에 있으면 재사용하고, 없으면 최근 출제 이력을 피해 AI로 새로 생성해 저장한다.
@@ -717,6 +719,7 @@ app.get('/api/content/:type/:level', requireAuth, async (req, res) => {
   }
   try {
     const { content, fallback } = await getOrCreateDailyContent(type, level);
+    res.set('Cache-Control', 'no-store'); // 브라우저가 어제 문장을 재사용하지 않도록
     res.json({ content, fallback });
   } catch (e) {
     console.error('콘텐츠 조회 오류:', e);
@@ -803,6 +806,8 @@ app.delete('/api/teacher/students/:username', requireAuth, requireTeacher, async
 
 /* ================= AI 프록시 엔드포인트 ================= */
 // 프론트엔드는 절대 API 키를 직접 다루지 않는다. 프론트엔드 -> 이 서버 -> Anthropic API 순서로만 호출된다.
+const AI_DAILY_CAP = parseInt(process.env.AI_DAILY_CAP, 10) || 40;
+const aiUsage = new Map();
 app.post('/api/ai', requireAuth, async (req, res) => {
   if (!ANTHROPIC_API_KEY) {
     return res.status(500).json({
@@ -814,6 +819,17 @@ app.post('/api/ai', requireAuth, async (req, res) => {
   if (!prompt) {
     return res.status(400).json({ error: 'prompt가 필요합니다.' });
   }
+  if (String(prompt).length > 3000 || String(system || '').length > 4000) {
+    return res.status(400).json({ error: '입력이 너무 길어요.' });
+  }
+  // 학생 1명이 하루에 쓸 수 있는 AI 채점/첨삭 횟수 제한 (크레딧 폭주 방지). 서버가 재시작되면 초기화된다.
+  const capKey = `${req.username}:${todayKST()}`;
+  const used = (aiUsage.get(capKey) || 0) + 1;
+  if (used > AI_DAILY_CAP) {
+    return res.status(429).json({ error: `오늘 AI 채점/첨삭은 ${AI_DAILY_CAP}번까지 쓸 수 있어요. 내일 다시 만나요!` });
+  }
+  aiUsage.set(capKey, used);
+  if (aiUsage.size > 5000) { for (const k of aiUsage.keys()) { if (!k.endsWith(todayKST())) aiUsage.delete(k); } }
 
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
